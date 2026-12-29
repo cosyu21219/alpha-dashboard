@@ -7,6 +7,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from backtest import generate_current_signals, run_rotation_backtest
 from data_loader import fetch_adjusted_close
 from metrics import compute_drawdown, compute_portfolio_series, compute_risk_metrics
 from portfolio_config import (
@@ -142,3 +143,58 @@ st.dataframe(
     use_container_width=True,
     hide_index=True,
 )
+
+st.divider()
+st.header("⚡ Active Alpha Backtest & Signals")
+st.caption("Dual-Momentum + Trend-Filter: buys top-N momentum assets above their SMA; rotates to Cash (SGOV) when trend breaks.")
+
+p1, p2, p3, p4, p5 = st.columns(5)
+mom_win = p1.slider("Momentum (days)", 21, 252, 126, step=21)
+sma_win = p2.slider("Trend SMA (days)", 50, 250, 200, step=25)
+top_n = p3.slider("Top N Holdings", 1, 5, 3)
+rebal_label = p4.selectbox("Rebalance", ["Monthly", "Weekly"], index=0)
+cost_bps = p5.number_input("Cost (bps)", 0.0, 50.0, 5.0, step=1.0)
+
+rebal_freq = "ME" if rebal_label == "Monthly" else "W-FRI"
+universe = [h["ticker"] for h in DEFAULT_HOLDINGS if h["sleeve"] != "Cash"]
+
+bt_prices = fetch_adjusted_close(universe + ["SGOV", BENCHMARK_TICKER], period="5y")
+signals_df = generate_current_signals(bt_prices, universe, mom_win, sma_win, top_n)
+
+st.subheader("Current Actionable Signals (BUY / HOLD / SELL)")
+if not signals_df.empty:
+    sig_display = signals_df.copy()
+    sig_display["Price"] = sig_display["Price"].map("${:,.2f}".format)
+    sig_display[f"SMA ({sma_win}d)"] = sig_display[f"SMA ({sma_win}d)"].map("${:,.2f}".format)
+    sig_display[f"Momentum ({mom_win}d)"] = sig_display[f"Momentum ({mom_win}d)"].map("{:+.1%}".format)
+    st.dataframe(sig_display, use_container_width=True, hide_index=True)
+
+eq_curve, trades_df = run_rotation_backtest(
+    bt_prices, universe, cash_ticker="SGOV",
+    mom_window=mom_win, sma_window=sma_win, top_n=top_n,
+    rebalance_freq=rebal_freq, cost_bps=cost_bps,
+)
+
+if not eq_curve.empty:
+    bt_bench = bt_prices[BENCHMARK_TICKER].loc[eq_curve.index[0]:]
+    bt_bench = bt_bench / bt_bench.iloc[0]
+    bt_metrics = compute_risk_metrics(eq_curve, bt_bench, risk_free_annual=rf_rate)
+
+    m1, m2, m3, m4, m5 = st.columns(5)
+    m1.metric("Strategy Return", f"{bt_metrics.get('port_total_return', 0):.1%}")
+    m2.metric(f"{BENCHMARK_TICKER} Return", f"{bt_metrics.get('bench_total_return', 0):.1%}")
+    m3.metric("Alpha", f"{bt_metrics.get('alpha', 0):.2%}")
+    m4.metric("Sharpe", f"{bt_metrics.get('sharpe', 0):.2f}")
+    m5.metric("Total Trades", f"{len(trades_df)}")
+
+    bt_perf = pd.DataFrame({
+        "Active Strategy": (eq_curve - 1.0) * 100,
+        BENCHMARK_TICKER: (bt_bench - 1.0) * 100,
+    }).dropna()
+    st.plotly_chart(px.line(bt_perf, labels={"value": "Return (%)", "index": "Date"}), use_container_width=True)
+
+    st.subheader("Simulated Trade Log")
+    if not trades_df.empty:
+        st.dataframe(trades_df.sort_values("Date", ascending=False), use_container_width=True, hide_index=True)
+    else:
+        st.info("No trades triggered for the selected parameters.")
