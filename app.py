@@ -207,7 +207,7 @@ st.caption("Divides decisions into Signal Agent â†’ Risk & Kelly Sizing Agent â†
 a1, a2, a3, a4 = st.columns(4)
 strategy_choice = a1.selectbox(
     "Strategy",
-    ["Multi-Factor Ensemble", "Dual Momentum + Trend", "RSI Mean-Reversion + Trend"],
+    ["Cup & Handle Breakout", "Multi-Factor Ensemble", "Dual Momentum + Trend", "RSI Mean-Reversion + Trend"],
 )
 freq_choice = a2.selectbox("Trading Frequency", ["Daily", "Weekly", "Monthly"], index=1)
 kelly_mult = a3.slider("Kelly Multiplier (0.5 = Half-Kelly)", 0.1, 1.0, 0.5, step=0.1)
@@ -232,12 +232,13 @@ if not ma_eq.empty:
     ma_bench = ma_bench / ma_bench.iloc[0]
     ma_metrics = compute_risk_metrics(ma_eq, ma_bench, risk_free_annual=rf_rate)
 
-    k1, k2, k3, k4, k5 = st.columns(5)
+    k1, k2, k3, k4, k5, k6 = st.columns(6)
     k1.metric("Multi-Agent Return", f"{ma_metrics.get('port_total_return', 0):.1%}")
     k2.metric("Sharpe Ratio", f"{ma_metrics.get('sharpe', 0):.2f}")
-    k3.metric("Win Rate", f"{ma_stats.get('win_rate', 0):.1%}")
-    k4.metric("Profit/Loss Ratio", f"{ma_stats.get('pl_ratio', 0):.2f}")
-    k5.metric("Max Kelly Position", f"{ma_stats.get('kelly_cap', 0):.1%}")
+    k3.metric("Max Drawdown", f"{ma_metrics.get('max_drawdown', 0):.1%}")
+    k4.metric("Win Rate", f"{ma_stats.get('win_rate', 0):.1%}")
+    k5.metric("Profit/Loss Ratio", f"{ma_stats.get('pl_ratio', 0):.2f}")
+    k6.metric("Max Kelly Position", f"{ma_stats.get('kelly_cap', 0):.1%}")
 
     ma_perf = pd.DataFrame({
         "Multi-Agent Strategy": (ma_eq - 1.0) * 100,

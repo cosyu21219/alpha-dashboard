@@ -42,6 +42,24 @@ class SignalAgent:
             pullback = ((55.0 - rsi_df).clip(lower=0.0) / 35.0).clip(upper=1.0)
             return (trend_ok * pullback).fillna(0.0)
 
+        if strategy == "Cup & Handle Breakout":
+            sma = px.rolling(sma_window).mean()
+            trend_ok = (px > sma).astype(float)
+            # Cup: 90-day high, cup low (10%-35% drawdown), handle: 15-day shallow pullback (<12%)
+            cup_high = px.rolling(90).max()
+            cup_low = px.rolling(90).min()
+            cup_depth = (cup_high - cup_low) / cup_high
+            valid_cup = ((cup_depth >= 0.10) & (cup_depth <= 0.35)).astype(float)
+
+            handle_high = px.rolling(15).max()
+            handle_low = px.rolling(15).min()
+            handle_depth = (handle_high - handle_low) / handle_high
+            valid_handle = (handle_depth <= 0.12).astype(float)
+
+            # Breakout trigger: price within 2% of 90-day high or breaking above 15-day handle high
+            breakout = (px >= handle_high * 0.99).astype(float)
+            return (trend_ok * valid_cup * valid_handle * breakout).fillna(0.0)
+
         # Multi-Factor Ensemble (Momentum + Trend + Low-Vol)
         mom = px.pct_change(mom_window).rank(axis=1, pct=True)
         sma = px.rolling(sma_window).mean()
