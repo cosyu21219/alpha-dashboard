@@ -7,6 +7,7 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+from agents import ExecutionAgent
 from backtest import generate_current_signals, run_rotation_backtest
 from data_loader import fetch_adjusted_close
 from metrics import compute_drawdown, compute_portfolio_series, compute_risk_metrics
@@ -198,3 +199,52 @@ if not eq_curve.empty:
         st.dataframe(trades_df.sort_values("Date", ascending=False), use_container_width=True, hide_index=True)
     else:
         st.info("No trades triggered for the selected parameters.")
+
+st.divider()
+st.header("🤖 Multi-Agent Alpha Engine (Kelly + Staged Execution)")
+st.caption("Divides decisions into Signal Agent → Risk & Kelly Sizing Agent → Staged Execution Agent (no all-in/all-out).")
+
+a1, a2, a3, a4 = st.columns(4)
+strategy_choice = a1.selectbox(
+    "Strategy",
+    ["Multi-Factor Ensemble", "Dual Momentum + Trend", "RSI Mean-Reversion + Trend"],
+)
+freq_choice = a2.selectbox("Trading Frequency", ["Daily", "Weekly", "Monthly"], index=1)
+kelly_mult = a3.slider("Kelly Multiplier (0.5 = Half-Kelly)", 0.1, 1.0, 0.5, step=0.1)
+step_size = a4.slider("Staging Step Size (No All-In/Out)", 0.1, 1.0, 0.5, step=0.1)
+
+freq_map = {"Daily": "D", "Weekly": "W-FRI", "Monthly": "ME"}
+ma_eq, ma_trades, ma_stats = ExecutionAgent.run(
+    bt_prices,
+    universe,
+    cash_ticker="SGOV",
+    strategy=strategy_choice,
+    rebalance_freq=freq_map[freq_choice],
+    mom_window=mom_win,
+    sma_window=sma_win,
+    kelly_mult=kelly_mult,
+    step_size=step_size,
+    cost_bps=cost_bps,
+)
+
+if not ma_eq.empty:
+    ma_bench = bt_prices[BENCHMARK_TICKER].loc[ma_eq.index[0]:]
+    ma_bench = ma_bench / ma_bench.iloc[0]
+    ma_metrics = compute_risk_metrics(ma_eq, ma_bench, risk_free_annual=rf_rate)
+
+    k1, k2, k3, k4, k5 = st.columns(5)
+    k1.metric("Multi-Agent Return", f"{ma_metrics.get('port_total_return', 0):.1%}")
+    k2.metric("Sharpe Ratio", f"{ma_metrics.get('sharpe', 0):.2f}")
+    k3.metric("Win Rate", f"{ma_stats.get('win_rate', 0):.1%}")
+    k4.metric("Profit/Loss Ratio", f"{ma_stats.get('pl_ratio', 0):.2f}")
+    k5.metric("Max Kelly Position", f"{ma_stats.get('kelly_cap', 0):.1%}")
+
+    ma_perf = pd.DataFrame({
+        "Multi-Agent Strategy": (ma_eq - 1.0) * 100,
+        BENCHMARK_TICKER: (ma_bench - 1.0) * 100,
+    }).dropna()
+    st.plotly_chart(px.line(ma_perf, labels={"value": "Return (%)", "index": "Date"}), use_container_width=True)
+
+    if not ma_trades.empty:
+        st.subheader("Staged Execution Trade Log")
+        st.dataframe(ma_trades.sort_values("Date", ascending=False), use_container_width=True, hide_index=True)
